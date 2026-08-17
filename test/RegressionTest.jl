@@ -136,3 +136,40 @@ else
         end
     end
 end
+
+# ── Dampening semantics ───────────────────────────────────────────────────────
+# These are behavioural contracts rather than pinned numeric references, so they
+# live here directly instead of in regression_refs.yaml (which is shared with the
+# other language implementations and is machine-rebased).
+if !REBASE
+    @testset "Dampening semantics" begin
+        # A stiff but damping-contracting map. Under :Anderson the iterate history
+        # becomes ill conditioned and the proposal collapses onto the most recent
+        # input; with Dampening_With_Input this used to make the update the identity
+        # and freeze the solver at a point with residual ~0.03.
+        logistic(z) = 1 / (1 + exp(-z))
+        a = [-0.9 + 1.8 * (i - 1) / 7 for i in 1:8]
+        qre(p) = [logistic((a[i] - 16 * (sum(p) - p[i]) / 7) / 0.10) for i in 1:8]
+        @testset "Anderson does not stall when dampening with the input" begin
+            r = fixed_point(qre, fill(0.5, 8); Algorithm = :Anderson, Dampening = 0.8,
+                            Dampening_With_Input = true, ConvergenceMetricThreshold = 2e-3,
+                            MaxIter = 500)
+            @test r.TerminationCondition_ == :ReachedConvergenceThreshold
+            @test r.Convergence_ < 2e-3
+        end
+
+        # For :Simple the proposal *is* the simple iterate, so dampening towards the
+        # output would be the identity. Dampening must blend with the previous input
+        # whatever Dampening_With_Input says.
+        @testset "Simple dampening blends with the previous input" begin
+            x0 = 1.1
+            for dampening_with_input in (false, true)
+                r = fixed_point(x -> cos.(x), [x0]; Algorithm = :Simple, Dampening = 0.35,
+                                Dampening_With_Input = dampening_with_input, MaxIter = 3,
+                                ConvergenceMetricThreshold = 1e-14)
+                @test r.Inputs_[1,2] ≈ 0.35 * cos(x0) + 0.65 * x0 atol = 1e-12
+                @test r.Inputs_[1,3] ≈ 0.35 * cos(r.Inputs_[1,2]) + 0.65 * r.Inputs_[1,2] atol = 1e-12
+            end
+        end
+    end
+end

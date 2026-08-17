@@ -105,7 +105,7 @@ A function for finding the fixed point of another function
  *  `MaxM` - This is the maximum number of saved iterates that are used in the Anderson algorithm. It has no effect if another Algorithm is chosen. Note that the number of previous iterates that will actually be used is the minimum of MaxIter, the dimensionality of the f's vector and the number of inputs that have been tried to  previously (the width of the Outputs matrix at each given stage of the algorithm). If PrintReports = TRUE, the number of previous iterates actually used is reported as the algorithm is running.
  *  `ExtrapolationPeriod` - This is the number of simple iterates to perform before extrapolating. This is used for the MPE, RRE, VEA and SEA Algorithms and has no effect if another Algorithm is chosen Where an epsilon algorithm is used this should be a multiple of 2, ie (4,6,8,etc).
  *  `Dampening` - This is the dampening parameter. By default it is 1 which means no dampening takes place. It can also be less than 1 (indicating dampening) or more than 1 (indicating extrapolation).
- * `Dampening_With_Input` - This is a boolean that indicates whether the dampening parameter should be multiplied by the input (if true) or the output of the most recent iterate.
+ * `Dampening_With_Input` - This is a boolean that indicates whether the dampening parameter should be multiplied by the input (if true) or the output of the most recent iterate. Note that for the :Simple algorithm the proposal is the output of the most recent iterate, so dampening is always done with the input (dampening with the output would have no effect).
  *  `PrintReports` - This is a boolean describing whether to print ongoing ConvergenceMetric values for each iterate.
  *  `ReportingSigFig` - This is the number of significant figures that will be used in printing the convergence values to the console (only if PrintReports is TRUE).
  *  `ReplaceInvalids` - Sometimes an acceleration algorithm proposed a vector with an invalid coordinate (NaN, Inf or missing). This parameter can be set to :ReplaceInvalids (to replace invalid coordinates by the simple iterate values), :ReplaceVector (to replace entire vector with a simple iterate) or :NoAction (where an imminent error will occur).
@@ -276,7 +276,7 @@ This function takes the previous inputs and outputs from the fixed_point functio
 * `SimpleStartIndex` - This is the index for what column in the input/output matrices did the algorithm start doing simple iterates without jumps. This is used for all Algorithms except the simple and Anderson Algorithms where it has no effect.
 * `ExtrapolationPeriod` - This is the number of simple iterates to perform before extrapolating. This is used for the MPE, RRE, VEA and SEA Algorithms and has no effect if another Algorithm is chosen.
 * `Dampening` - This is the dampening parameter. By default it is 1 which means no dampening takes place. It can also be less than 1 (indicating dampening) or more than 1 (indicating extrapolation).
-* `Dampening_With_Input` - This is a boolean that indicates whether the dampening parameter should be multiplied by the input (if true) or the output of the most recent iterate.
+* `Dampening_With_Input` - This is a boolean that indicates whether the dampening parameter should be multiplied by the input (if true) or the output of the most recent iterate. Note that for the :Simple algorithm the proposal is the output of the most recent iterate, so dampening is always done with the input (dampening with the output would have no effect).
 * `ConditionNumberThreshold` - This is what threshold should be chosen to drop previous iterates if the matrix is ill conditioned. Only used in Anderson acceleration.
 * `PrintReports` - This is a boolean describing whether to print ongoing ConvergenceMetric values for each iterate.
 ### Returns
@@ -421,10 +421,27 @@ function fixed_point_new_input(Inputs::AbstractArray{T,2}, Outputs::AbstractArra
             proposed_input = simple_iterate
         end
     end
+    # Guard against an absorbing no-op. If the Anderson system has collapsed, the
+    # proposal can coincide with the most recent input, in which case dampening with
+    # the input makes the update the identity and the solver freezes at a point that
+    # is not a fixed point (burning every remaining iterate). A proposal that moves
+    # less than a hundredth of the outstanding residual carries no useful information,
+    # so we fall back to the simple iterate for that step. The test is relative to the
+    # residual, so it cannot fire once an actual fixed point has been reached.
+    if (Algorithm == :Anderson) & Dampening_With_Input
+        last_input = Inputs[:,end]
+        residual   = norm(simple_iterate .- last_input)
+        if norm(proposed_input .- last_input) <= 1e-2 * residual
+            proposed_input = simple_iterate
+        end
+    end
     if isone(Dampening)
         return proposed_input
     end
-    return @. (Dampening * proposed_input) + ((1-Dampening) * (Dampening_With_Input ? Inputs[:,end] : simple_iterate))
+    # For :Simple the proposal is the simple iterate itself, so dampening towards it
+    # would be the identity. The previous input is the only meaningful anchor there.
+    dampen_with_input = Dampening_With_Input | (Algorithm == :Simple)
+    return @. (Dampening * proposed_input) + ((1-Dampening) * (dampen_with_input ? Inputs[:,end] : simple_iterate))
 end
 
 """
