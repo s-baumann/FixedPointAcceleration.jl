@@ -136,3 +136,16 @@ else
         end
     end
 end
+
+if !REBASE
+    @testset "Anderson does not stall when dampening with the input" begin
+        logistic(z) = 1 / (1 + exp(-z))
+        a = [-0.9 + 1.8 * (i - 1) / 7 for i in 1:8]
+        qre(p) = [logistic((a[i] - 16 * (sum(p) - p[i]) / 7) / 0.10) for i in 1:8]
+        r = fixed_point(qre, fill(0.5, 8); Algorithm = :Anderson, Dampening = 0.8,
+                        Dampening_With_Input = true, ReplaceInvalids = :ReplaceVector,
+                        ConvergenceMetricThreshold = 2e-3, MaxIter = 500)
+        @test r.TerminationCondition_ == :ReachedConvergenceThreshold
+        @test r.Convergence_ < 2e-3
+    end
+end

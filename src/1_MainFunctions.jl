@@ -421,6 +421,15 @@ function fixed_point_new_input(Inputs::AbstractArray{T,2}, Outputs::AbstractArra
             proposed_input = simple_iterate
         end
     end
+    # A collapsed Anderson proposal can coincide with the latest input. Dampening
+    # with that input then makes the update an absorbing no-op away from a fixed point.
+    if (Algorithm == :Anderson) & Dampening_With_Input
+        last_input = Inputs[:,end]
+        residual = norm(simple_iterate .- last_input)
+        if norm(proposed_input .- last_input) <= 1e-2 * residual
+            proposed_input = simple_iterate
+        end
+    end
     if isone(Dampening)
         return proposed_input
     end
