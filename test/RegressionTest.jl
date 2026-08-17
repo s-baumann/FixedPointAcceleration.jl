@@ -136,3 +136,16 @@ else
         end
     end
 end
+
+if !REBASE
+    @testset "Simple dampening blends with the previous input" begin
+        x0 = 1.1
+        for dampening_with_input in (false, true)
+            r = fixed_point(x -> cos.(x), [x0]; Algorithm = :Simple, Dampening = 0.35,
+                            Dampening_With_Input = dampening_with_input, MaxIter = 3,
+                            ConvergenceMetricThreshold = 1e-14)
+            @test r.Inputs_[1,2] ≈ 0.35 * cos(x0) + 0.65 * x0 atol = 1e-12
+            @test r.Inputs_[1,3] ≈ 0.35 * cos(r.Inputs_[1,2]) + 0.65 * r.Inputs_[1,2] atol = 1e-12
+        end
+    end
+end
