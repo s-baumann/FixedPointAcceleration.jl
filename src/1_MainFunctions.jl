@@ -75,6 +75,17 @@ function _default_convergence_metric(input, output)
     return m
 end
 
+# Narrow a plain float dampening factor (e.g. the default literal 1.0, or a user supplied
+# 0.5, both of which are Float64) down to the float type of the iterates. Without this a
+# Float64 dampening factor silently promotes Float32 (or otherwise narrower precision)
+# iterates to Float64. Exotic dampening numbers, such as a ForwardDiff.Dual when
+# differentiating with respect to the dampening factor itself, are returned untouched so
+# that the usual promotion still happens where it is wanted.
+function _narrow_dampening(Dampening, iterates)
+    Dampening isa AbstractFloat || return Dampening
+    return convert(float(real(eltype(iterates))), Dampening)
+end
+
 """
     fixed_point(func::Function, previous_FixedPointResults::FixedPointResults;
                     Algorithm::Symbol = :Anderson,  ConvergenceMetric::Function  = supnorm(input::Array, output::Array) = maximum(abs.(output .- input)),
@@ -151,7 +162,7 @@ function fixed_point(func::Function, Inputs::Array{T, 1};
                     Algorithm::Symbol = :Anderson,  ConvergenceMetric::Function  = _default_convergence_metric,
                     ConvergenceMetricThreshold::Real = 1e-10, MaxIter::Integer = Integer(1000), MaxM::Integer = Integer(10), ExtrapolationPeriod::Integer = Integer(7), Dampening::Real = AbstractFloat(1.0), Dampening_With_Input::Bool = false,
                     PrintReports::Bool = false, ReportingSigFig::Integer = Integer(10), ReplaceInvalids::Symbol = :NoAction, ConditionNumberThreshold::Real = 1e3, quiet_errors::Bool = false) where T<:Number
-    matrix_type = promote_type(T, Float64)
+    matrix_type = float(T)
     Inputs2 = Array{matrix_type, 2}(undef, size(Inputs)[1], 1)
     Inputs2[:,1] = convert.(matrix_type, Inputs)
     return fixed_point(func, Inputs2; Algorithm = Algorithm, ConvergenceMetric = ConvergenceMetric, ConvergenceMetricThreshold = ConvergenceMetricThreshold,
@@ -162,7 +173,7 @@ function fixed_point(func::Function, Inputs::Number;
                     Algorithm::Symbol = :Anderson,  ConvergenceMetric::Function  = _default_convergence_metric,
                     ConvergenceMetricThreshold::Real = 1e-10, MaxIter::Integer = Integer(1000), MaxM::Integer = Integer(10), ExtrapolationPeriod::Integer = Integer(7), Dampening::Real = AbstractFloat(1.0), Dampening_With_Input::Bool = false,
                     PrintReports::Bool = false, ReportingSigFig::Integer = Integer(10), ReplaceInvalids::Symbol = :NoAction, ConditionNumberThreshold::Real = 1e3, quiet_errors::Bool = false)
-    matrix_type = promote_type(typeof(Inputs), Float64)
+    matrix_type = float(typeof(Inputs))
     Inputs2 = Array{matrix_type, 2}(undef,1,1)
     Inputs2[1,1] = convert(matrix_type, Inputs)
     return fixed_point(func, Inputs2; Algorithm = Algorithm, ConvergenceMetric = ConvergenceMetric, ConvergenceMetricThreshold = ConvergenceMetricThreshold,
@@ -356,7 +367,7 @@ function fixed_point_new_input(Inputs::AbstractArray{T,2}, Outputs::AbstractArra
                 proposed_input = fill(nan_val, length(simple_iterate))
             else
                 if (PrintReports) print("Condition number is ", lpad(round(ConditionNumber, sigdigits = 2), 5),". Used:",  lpad(M+1, 3)," lags. ") end
-                proposed_input = LastOutput .- (Dampening .* vec(DeltaOutputs * Coeffs))
+                proposed_input = LastOutput .- (_narrow_dampening(Dampening, LastOutput) .* vec(DeltaOutputs * Coeffs))
             end
         end
     elseif Algorithm == :Aitken
@@ -424,7 +435,9 @@ function fixed_point_new_input(Inputs::AbstractArray{T,2}, Outputs::AbstractArra
     if isone(Dampening)
         return proposed_input
     end
-    return @. (Dampening * proposed_input) + ((1-Dampening) * (Dampening_With_Input ? Inputs[:,end] : simple_iterate))
+    damp = _narrow_dampening(Dampening, proposed_input)
+    blend_base = Dampening_With_Input ? Inputs[:,end] : simple_iterate
+    return @. (damp * proposed_input) + ((1 - damp) * blend_base)
 end
 
 """
@@ -520,7 +533,7 @@ This function takes the previous inputs and outputs and assembles a matrix with 
 ### Returns
  * A matrix of inputs and outputs excluding jumps.
 """
-function put_together_without_jumps(Inputs::AbstractArray{T,2}, Outputs::AbstractArray{T,2}, AgreementThreshold::Float64 = 1e-10) where T<:Number
+function put_together_without_jumps(Inputs::AbstractArray{T,2}, Outputs::AbstractArray{T,2}, AgreementThreshold = 1e-10) where T<:Number
   if (any(size(Inputs) != size(Outputs))) error("Inputs and Outputs matrices are not comformable.") end
   size_of_dims = size(Inputs)
 
